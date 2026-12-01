@@ -7,13 +7,16 @@
 # Es idempotente: se puede ejecutar muchas veces.
 #
 # Uso: bash scripts/desplegar.sh   (desde la raíz del repo, después de ./mvnw package)
-# Variables requeridas: JWT_SECRET. Opcionales: AWS_REGION, UMBRAL_STOCK.
+# Variables requeridas: JWT_SECRET. Opcionales: AWS_REGION, UMBRAL_STOCK, MAX_CONCURRENCIA_ALERTA.
 # Learner Lab no permite crear roles IAM: las funciones usan el rol existente LabRole.
 set -euo pipefail
 
 : "${JWT_SECRET:?Falta JWT_SECRET (el mismo secreto que usa ms-usuarios)}"
 REGION="${AWS_REGION:-us-east-1}"
 UMBRAL_STOCK="${UMBRAL_STOCK:-5}"
+# Escalado: máximo de copias de la Lambda de alerta leyendo la cola al mismo tiempo (mínimo 2).
+# Learner Lab limita la concurrencia de la cuenta, por eso se usa un valor bajo.
+MAX_CONCURRENCIA_ALERTA="${MAX_CONCURRENCIA_ALERTA:-5}"
 COLA="bodegaexpress-eventos-articulos"
 FN_ALERTA="bodegaexpress-alerta-stock"
 FN_AUTORIZADOR="bodegaexpress-autorizador-jwt"
@@ -65,10 +68,14 @@ MAPEO=$(aws lambda list-event-source-mappings --region "$REGION" --function-name
 if [ "$MAPEO" = "None" ] || [ -z "$MAPEO" ]; then
   aws lambda create-event-source-mapping --region "$REGION" --function-name "$FN_ALERTA" \
     --event-source-arn "$COLA_ARN" --batch-size 10 \
+    --scaling-config "MaximumConcurrency=$MAX_CONCURRENCIA_ALERTA" \
     --function-response-types ReportBatchItemFailures --query UUID --output text
 else
-  echo "Ya existe ($MAPEO)"
+  echo "Ya existe ($MAPEO): se actualiza el escalado"
+  aws lambda update-event-source-mapping --region "$REGION" --uuid "$MAPEO" \
+    --scaling-config "MaximumConcurrency=$MAX_CONCURRENCIA_ALERTA" --query State --output text
 fi
+echo "Simultaneidad máxima de $FN_ALERTA: $MAX_CONCURRENCIA_ALERTA"
 
 echo "== Listo"
 echo "Cola: $COLA_URL  (configúrala como SQS_COLA_URL de ms-articulos)"

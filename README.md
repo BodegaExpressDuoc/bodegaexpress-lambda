@@ -55,12 +55,29 @@ El workflow `.github/workflows/ci-cd.yml`:
 - en push a `main`: ejecuta `scripts/desplegar.sh`, que de forma idempotente:
   1. crea la cola SQS `bodegaexpress-eventos-articulos` si no existe;
   2. crea o actualiza las dos funciones Lambda (runtime `java17`, rol `LabRole`);
-  3. conecta la cola con la función de alerta (event source mapping con `ReportBatchItemFailures`).
+  3. conecta la cola con la función de alerta (event source mapping con `ReportBatchItemFailures` y simultaneidad máxima `MAX_CONCURRENCIA_ALERTA`, por defecto 5).
 
 Secrets requeridos en GitHub: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
 `AWS_SESSION_TOKEN` (AWS Academy, cambian en cada sesión) y `JWT_SECRET`.
 
 La rama `main` está protegida: solo cambia mediante pull request desde `develop`.
+
+## Escalado y prueba de carga
+
+Lambda escala sola: crea más copias de la función cuando hay más mensajes en la cola.
+`scripts/desplegar.sh` limita cuántas copias de `bodegaexpress-alerta-stock` leen la cola
+al mismo tiempo con la **simultaneidad máxima** del event source mapping
+(`MAX_CONCURRENCIA_ALERTA`, por defecto `5`; mínimo `2`). Cada copia recibe lotes de hasta
+10 mensajes.
+
+```bash
+bash scripts/prueba-carga.sh 10    # carga baja
+bash scripts/prueba-carga.sh 200   # carga alta
+```
+
+El script envía los mensajes a la cola y muestra cada 5 s cuántos quedan. Monitoreo en
+CloudWatch > Métricas > Lambda > `bodegaexpress-alerta-stock`: `ConcurrentExecutions`
+(copias en paralelo), `Invocations` y `Duration`.
 
 ## Versiones
 
@@ -69,6 +86,7 @@ Cada entrega se marca con un tag anotado en `main`:
 | Versión | Tag | Entrega | Contenido |
 |---|---|---|---|
 | 0.2.0 | `v0.2.0` | Evaluación Parcial 3 | Primera versión: autorizador JWT del API Gateway, alerta de stock bajo desde SQS y despliegue con `scripts/desplegar.sh` |
+| 0.3.0 | `v0.3.0` | Examen Final Transversal | Escalado de la Lambda de alerta (simultaneidad máxima) y script de prueba de carga `scripts/prueba-carga.sh` |
 
 ## Verificar en AWS
 
